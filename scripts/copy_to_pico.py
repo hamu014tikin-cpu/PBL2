@@ -19,6 +19,7 @@ FILES = (
     (ROOT / "pico" / "lib" / "epaper_ui.py", "epaper_ui.py"),
     (ROOT / "pico" / "lib" / "epaper_lab.py", "epaper_lab.py"),
     (ROOT / "pico" / "lib" / "uQR.py", "uQR.py"),
+    (ROOT / "pico" / "ble_receiver.py", "ble_receiver.py"),
     (ROOT / "pico" / "main.py", "main.py"),
     (ROOT / "pico" / "ca.pem", "ca.pem"),
 )

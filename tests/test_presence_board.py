@@ -1,0 +1,151 @@
+"""Exercise the actual Pico receiver and display buffers with simulated hardware."""
+import base64
+import binascii
+import json
+import re
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from pico import ble_receiver
+from pico.lib import jp_font
+from simulator import framebuffer
+
+
+class BoardTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        clock = SimpleNamespace(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a - b)
+        self.ble = Mock()
+        modules = {
+            "bluetooth": SimpleNamespace(BLE=lambda: self.ble),
+            "ble_receiver": ble_receiver, "utime": clock,
+            "framebuf": framebuffer, "jp_font": jp_font, "ure": re,
+            "epaper_2in66_b": Mock(), "epaper_lab": Mock(),
+            "machine": Mock(), "network": Mock(), "ntptime": Mock(),
+            "ubinascii": binascii, "ujson": json,
+        }
+        imports = patch.dict(sys.modules, modules)
+        imports.start()
+        self.addCleanup(imports.stop)
+        from pico.lib import epaper_ui, uQR
+        sys.modules.update(epaper_ui=epaper_ui, uQR=uQR)
+        self.ui = epaper_ui
+        from pico import main
+        main.time = clock
+        self.main = main
+        self.scanner = main.start_beacon()
+        self.irq = self.ble.irq.call_args.args[0]
+        epd = Mock(_has_full_frame=True, red_plane_visible=False, _pending_partial=None)
+        epd.is_busy.return_value = False
+        for color in ("black", "red"):
+            buf = bytearray(5624)
+            setattr(epd, "buffer_" + color, buf)
+            setattr(epd, "image" + color, framebuffer.FrameBuffer(buf, 152, 296))
+        self.d = epaper_ui.Display(epd=epd)
+        self.d.presence_label = self.scanner.label
+
+    def receive(self, rssi, ms, name=b"M5_BEACON_01"):
+        self.now = ms
+        payload = bytes([2, 1, 6, len(name) + 1, 9]) + name
+        self.irq(5, (0, b"", 3, rssi, memoryview(payload)))
+
+    def test_transition_busy_and_repeat(self):
+        d = self.d
+        d.show_teacher_board("研究室", "ABC", "2026-12-25T05:00:00Z")
+        self.assertEqual(d._shown_presence, "--")
+        d.epd.display_partial.reset_mock()
+        self.receive(-50, 0, b"other")
+        d.update_presence()
+        self.receive(-60, 200)
+        d.epd.is_busy.return_value = True
+        d.update_presence()
+        d.epd.display_partial.assert_not_called()
+        d.epd.is_busy.return_value = False
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d.epd.display_partial.call_args.args, (132, 136, 20, 64))
+        inside = bytes(d.black_buf)
+        for t in range(1000, 16000, 1000):
+            self.receive(-92, t)
+            d.update_presence()
+        d.epd.display_partial.assert_called_once()
+        self.receive(-92, 16000)
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "退出")
+        self.assertNotEqual(inside, d.black_buf)
+        self.receive(-70, 16200)
+        d.update_presence()
+        self.assertEqual(inside, d.black_buf)
+        self.scanner.stop()
+        self.ble.gap_scan.assert_called_with(None)
+
+    def test_web_planes_and_ack(self):
+        d = self.d
+        self.receive(-50, 0)
+        black = b"\xff" * (37 * 20) + b"\x55" * (37 * 132)
+        red = b"\xff" * (37 * 20) + b"\xaa" * (37 * 132)
+        message = dict(location="A", message="B", updated_at="v1",
+                       bitmap_black=base64.b64encode(black).decode(),
+                       bitmap_red=base64.b64encode(red).decode())
+        self.main.https_json = Mock(return_value=message)
+        cache = {}
+        self.main.poll_display_message(d, "token", "", cache)
+        self.main.https_json.assert_called_with("POST", "/api/device/message/ack",
+                                               {"updated_at": "v1"}, token="token")
+        self.assertEqual(d._shown_presence, "在室")
+        for t in range(1000, 17000, 1000):
+            self.receive(-95, t)
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "退出")
+        self.assertEqual(d.epd.display.call_count, 2)
+        self.assertEqual(d.red_buf, red)
+        outside = d.black_buf[:]
+        for y in range(20):
+            outside[y*37+17:y*37+25] = b"\xff" * 8
+        self.assertEqual(outside, black)
+        self.assertEqual(cache["black"], message["bitmap_black"])
+        d.show_bitmap(cache["black"], cache["red"], force_full=True)
+        self.assertEqual(d._shown_presence, "退出")
+
+    def test_qr_and_other_screens_are_not_overwritten(self):
+        d = self.d
+        d.show_teacher_board("A", "B")
+        d.show_qr("Pair", "https://example.org")
+        before = bytes(d.black_buf)
+        self.receive(-65, 0)
+        d.update_presence()
+        self.assertEqual(before, d.black_buf)
+        menu = self.ui.Menu(d, [self.ui.ActionItem("Home")])
+        menu.show()
+        before = bytes(d.black_buf)
+        d.update_presence()
+        self.assertEqual(before, d.black_buf)
+        menu.hide()
+        d.show_teacher_board("A", "B")
+        self.assertEqual(d._shown_presence, "在室")
+
+    def test_rotated_partial_refresh_and_no_signal(self):
+        d = self.d
+        d.set_rotation(180)
+        d.show_teacher_board("A", "B")
+        self.receive(-60, 0)
+        d.update_presence()
+        self.assertEqual(d.epd.display_partial.call_args.args, (0, 96, 20, 64))
+        before = bytes(d.black_buf)
+        self.receive(-95, 1000)
+        self.receive(-95, 17000)
+        d.update_presence()
+        self.assertEqual(before, d.black_buf)
+        self.assertEqual(d._shown_presence, "在室")
+
+    def test_no_bluetooth_keeps_original_board(self):
+        with patch.dict(sys.modules, {"bluetooth": None}), patch("builtins.print"):
+            self.assertIsNone(self.main.start_beacon())
+        d = self.d
+        d.presence_label = None
+        original = b"\xaa" * 5624
+        d.show_bitmap(original)
+        d.update_presence()
+        self.assertEqual(d.black_buf, original)

@@ -2,6 +2,10 @@
 
 Raspberry Pi Pico 2 W と Waveshare Pico-ePaper-2.66-B を横向きで使い、Cloudflare Worker とスマートフォンのQR読み取りでペアリングするプロジェクトです。
 
+## M5StickCの在室・退出表示
+
+ホーム画面の見出しに `BLE --`（判定前）、`BLE 在室`、`BLE 退出` を自動表示します。Webで指定した現在地・メッセージはそのまま残ります。受信が途切れた場合は最後の判定が残ります。[送信機の準備、既存端末の更新手順、判定条件](docs/ble_presence.md) を参照してください。
+
 ## Picoへ転送して起動する
 
 Pico 2 Wは2.4GHz Wi-Fiを使います。5GHz専用SSIDでは接続できません。

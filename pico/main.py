@@ -231,6 +231,19 @@ def poll_display_message(display, token, last_updated_at, cache=None):
     return updated_at
 
 
+def start_beacon():
+    try:
+        import bluetooth
+        from ble_receiver import BeaconScanner
+        scanner = BeaconScanner(bluetooth.BLE(), time)
+        scanner.start()
+        return scanner
+    except Exception as exc:
+        # Keep the existing Web board usable on firmware without Bluetooth.
+        print("BLE scan unavailable:", exc)
+        return None
+
+
 def main():
     print("Starting Pico e-Paper Cloud")
     boot_ms = time.ticks_ms()
@@ -452,6 +465,10 @@ def main():
         display.tick()
         time.sleep_ms(10)
 
+    scanner = start_beacon()
+    if scanner:
+        display.presence_label = scanner.label
+
     # 3. Proceed directly to Home without ever blocking on Wi-Fi!
     state["wifi_ok"] = is_wifi_connected(state["wlan"])
     print("Wi-Fi connected:", state["wifi_ok"])
@@ -553,6 +570,9 @@ def main():
                         state["screen"] = "menu"
                         nav.open(clean=False, reset_cursor=True)
 
+            if scanner and state["screen"] == "home" and not nav.visible:
+                display.update_presence()
+
             # Home 1-minute auto 20s full refresh (draws crisp zero-ghosting final board once)
             clean_s = ui_state["cfg"].get("home_full_clean_s", 60)
             if (
@@ -652,8 +672,11 @@ def main():
 
             time.sleep_ms(2)
     finally:
+        if scanner:
+            scanner.stop()
         inputs.stop()
         display.sleep()
 
 
-main()
+if __name__ == "__main__":
+    main()

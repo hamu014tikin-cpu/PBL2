@@ -1,4 +1,4 @@
-"""Standalone BLE RSSI experiment for Pico 2 W (MicroPython).
+"""BLE RSSI detector and standalone experiment for Pico 2 W (MicroPython).
 
 Run from Thonny without replacing the existing e-Paper main.py.
 """
@@ -41,17 +41,22 @@ class PresenceDetector:
 
     def update(self, rssi, now):
         """Return (moving_average, event, status_changed)."""
-        if self.last_rx is not None:
-            if self.ticks_diff(now, self.last_rx) > MAX_RX_GAP:
-                self.weak_since = None
-        self.last_rx = now
-
         self.rssi_list.append(rssi)
         if len(self.rssi_list) > N:
             self.rssi_list.pop(0)
         average = sum(self.rssi_list) / len(self.rssi_list)
 
         previous_status = self.status
+        event = self.observe(rssi, now)
+        return average, event, self.status != previous_status
+
+    def observe(self, rssi, now):
+        """Classify one sample without the standalone plotter's averaging."""
+        if self.last_rx is not None:
+            if self.ticks_diff(now, self.last_rx) > MAX_RX_GAP:
+                self.weak_since = None
+        self.last_rx = now
+
         event = None
 
         if rssi <= THRESHOLD:
@@ -68,7 +73,37 @@ class PresenceDetector:
             self.weak_since = None
             self.status = "在室"
 
-        return average, event, self.status != previous_status
+        return event
+
+
+class BeaconScanner:
+    """Keep receiving while the main loop is busy refreshing the panel."""
+
+    def __init__(self, ble, clock):
+        self.ble = ble
+        self.clock = clock
+        self.detector = PresenceDetector(clock.ticks_diff)
+
+    def start(self):
+        self.ble.active(True)
+        self.ble.irq(self._irq)
+        # Continuous passive scan, 30 ms window per 100 ms for Wi-Fi coexistence.
+        self.ble.gap_scan(0, 100000, 30000, False)
+
+    def _irq(self, event, data):
+        if event != _IRQ_SCAN_RESULT:
+            return
+        _, _, _, rssi, payload = data
+        if get_name(payload) == TARGET_NAME:
+            self.detector.observe(rssi, self.clock.ticks_ms())
+
+    def label(self):
+        return self.detector.status or "--"
+
+    def stop(self):
+        self.ble.irq(None)
+        self.ble.gap_scan(None)
+        self.ble.active(False)
 
 
 def run():

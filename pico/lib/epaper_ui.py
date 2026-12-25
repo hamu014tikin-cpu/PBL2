@@ -81,6 +81,16 @@ MODE_QUALITY = "quality"
 THEME_LIGHT = "light"
 THEME_DARK = "dark"
 
+# Free header space between the title and time in both board layouts.
+PRESENCE_RECT = (136, 0, 64, 20)
+# The bundled Japanese font lacks 退 and 出. Each row is 12 pixels, MSB first.
+_EXIT_GLYPHS = (
+    (0x8FC, 0x484, 0x0FC, 0x084, 0xEFC, 0x2A4,
+     0x298, 0x290, 0x2CA, 0x404, 0xBFE, 0x000),
+    (0x040, 0x444, 0x444, 0x444, 0x7FC, 0x040,
+     0x040, 0x842, 0x842, 0x842, 0xFFE, 0x842),
+)
+
 DEFAULT_BUTTON_PINS = {
     "UP": 14,
     "DOWN": 15,
@@ -551,6 +561,8 @@ class Display:
         self.red_buf = bytearray(frame_bytes)
         self.canvas = framebuf.FrameBuffer(self.black_buf, self.width, self.height, framebuf.MONO_HLSB)
         self.red = framebuf.FrameBuffer(self.red_buf, self.width, self.height, framebuf.MONO_HLSB)
+        self.presence_label = None
+        self._shown_presence = None
         self.clear_canvas()
 
         self._partial_count = 0
@@ -652,6 +664,7 @@ class Display:
 
     def clear_canvas(self):
         """Fill both black and red landscape canvases with white (blank)."""
+        self._board_visible = False
         self.canvas.fill(COLOR_WHITE)
         self.red.fill(COLOR_WHITE)
 
@@ -943,6 +956,34 @@ class Display:
             self.fast_clear()
         self.flush(force_full=force_full)
 
+    def _draw_presence(self):
+        self._board_visible = True
+        if self.presence_label is None:
+            return
+        label = self.presence_label()
+        self._shown_presence = label
+        x, y, w, h = PRESENCE_RECT
+        self.canvas.fill_rect(x, y, w, h, COLOR_WHITE)
+        self.red.fill_rect(x, y, w, h, COLOR_WHITE)
+        draw_text(self.canvas, "BLE", x + 4, 4)
+        if label == "退出":
+            for i, glyph in enumerate(_EXIT_GLYPHS):
+                for row, bits in enumerate(glyph):
+                    for col in range(12):
+                        if bits & (0x800 >> col):
+                            self.canvas.pixel(x + 36 + i * 12 + col, 4 + row, COLOR_BLACK)
+        else:
+            draw_text(self.canvas, label, x + 36, 4)
+
+    def update_presence(self):
+        """Refresh changed labels only on the board, never on menus or QR."""
+        if not self._board_visible or self.presence_label is None:
+            return
+        if self.presence_label() == self._shown_presence or self.is_busy():
+            return
+        self._draw_presence()
+        self.flush(rect=PRESENCE_RECT)
+
     def show_teacher_board(
         self,
         location,
@@ -984,6 +1025,7 @@ class Display:
             fb.hline(6, 132, self.width - 12, COLOR_BLACK)
             draw_text(fb, clip_text(footer, self.width - 16), 8, 137, COLOR_BLACK)
 
+        self._draw_presence()
         if clean and self.mode == MODE_FAST and not force_full:
             self.fast_clear()
         self.flush(force_full=force_full)
@@ -1042,6 +1084,7 @@ class Display:
         else:
             self.red_buf[:] = red_bytes
 
+        self._draw_presence()
         if clean and self.mode == MODE_FAST and not force_full and (red_bytes is None or not _buffer_has_ink(red_bytes)):
             self.fast_clear()
         self.flush(force_full=force_full)
