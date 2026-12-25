@@ -83,13 +83,15 @@ THEME_DARK = "dark"
 
 # Free header space between the title and time in both board layouts.
 PRESENCE_RECT = (136, 0, 64, 20)
-# The bundled Japanese font lacks 退 and 出. Each row is 12 pixels, MSB first.
-_EXIT_GLYPHS = (
-    (0x8FC, 0x484, 0x0FC, 0x084, 0xEFC, 0x2A4,
-     0x298, 0x290, 0x2CA, 0x404, 0xBFE, 0x000),
-    (0x040, 0x444, 0x444, 0x444, 0x7FC, 0x040,
-     0x040, 0x842, 0x842, 0x842, 0xFFE, 0x842),
-)
+# Missing 12px glyphs for the BLE header. Each row is MSB first.
+_PRESENCE_GLYPHS = {
+    "不": (0x000, 0xFFE, 0x040, 0x080, 0x140, 0x248,
+           0x444, 0x842, 0x040, 0x040, 0x040, 0x040),
+    "退": (0x8FC, 0x484, 0x0FC, 0x084, 0xEFC, 0x2A4,
+           0x298, 0x290, 0x2CA, 0x404, 0xBFE, 0x000),
+    "出": (0x040, 0x444, 0x444, 0x444, 0x7FC, 0x040,
+           0x040, 0x842, 0x842, 0x842, 0xFFE, 0x842),
+}
 
 DEFAULT_BUTTON_PINS = {
     "UP": 14,
@@ -966,14 +968,17 @@ class Display:
         self.canvas.fill_rect(x, y, w, h, COLOR_WHITE)
         self.red.fill_rect(x, y, w, h, COLOR_WHITE)
         draw_text(self.canvas, "BLE", x + 4, 4)
-        if label == "退出":
-            for i, glyph in enumerate(_EXIT_GLYPHS):
+        cx = x + 36
+        for ch in label:
+            glyph = _PRESENCE_GLYPHS.get(ch)
+            if glyph is None:
+                draw_text(self.canvas, ch, cx, 4)
+            else:
                 for row, bits in enumerate(glyph):
                     for col in range(12):
                         if bits & (0x800 >> col):
-                            self.canvas.pixel(x + 36 + i * 12 + col, 4 + row, COLOR_BLACK)
-        else:
-            draw_text(self.canvas, label, x + 36, 4)
+                            self.canvas.pixel(cx + col, 4 + row, COLOR_BLACK)
+            cx += 8 if ord(ch) < 128 else 12
 
     def update_presence(self):
         """Refresh changed labels only on the board, never on menus or QR."""

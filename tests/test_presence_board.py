@@ -149,3 +149,50 @@ class BoardTests(unittest.TestCase):
         d.show_bitmap(original)
         d.update_presence()
         self.assertEqual(d.black_buf, original)
+
+    def test_silence_at_boot_and_recovery(self):
+        d = self.d
+        d.show_teacher_board("教室", "ABC")
+        self.now = 29999
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "--")
+        self.now = 30000
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "不在")
+        self.receive(-50, 31000)
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "在室")
+
+    def test_lost_beacon_while_web_location_changes(self):
+        d = self.d
+        self.receive(-70, 1000)
+        d.show_teacher_board("101教室", "ABC")
+        self.receive(-50, 30999, b"other")
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "在室")
+        self.now = 31000
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "不在")
+        d.epd.display_partial.reset_mock()
+        d.update_presence()
+        d.epd.display_partial.assert_not_called()
+        msg = dict(location="302教室", message="ABC", updated_at="v2")
+        self.main.https_json = Mock(return_value=msg)
+        cache = {}
+        self.main.poll_display_message(d, "token", "v1", cache)
+        self.assertEqual(cache["location"], "302教室")
+        self.assertEqual(d._shown_presence, "不在")
+        body = bytes(d.black_buf[20 * 37:])
+        self.receive(-70, 32000)
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d.black_buf[20 * 37:], body)
+
+    def test_sparse_weak_packets_do_not_keep_room_occupied(self):
+        self.receive(-65, 0)
+        for t in range(4000, 32000, 4000):
+            self.receive(-96, t)
+        self.now = 30000
+        self.assertEqual(self.scanner.label(), "不在")
+        self.receive(-91, 30100)
+        self.assertEqual(self.scanner.label(), "在室")

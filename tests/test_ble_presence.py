@@ -58,6 +58,23 @@ class PresenceTests(unittest.TestCase):
         self.assertAlmostEqual(average, -56.5)
         self.assertEqual(len(self.detector.rssi_list), 10)
 
+    def test_absence_survives_clock_wrap_until_strong_signal(self):
+        def diff(now, then):
+            return (now - then + 32768) % 65536 - 32768
+
+        detector = PresenceDetector(diff, 60000)
+        detector.observe(-60, 60000)
+        self.assertEqual(detector.status_at(24463), "在室")
+        self.assertEqual(detector.status_at(24464), "不在")
+        self.assertEqual(detector.status_at(60000), "不在")
+        detector.observe(-60, 60000)
+        self.assertEqual(detector.status_at(60000), "在室")
+
+    def test_confirmed_exit_survives_silence(self):
+        for t in range(0, 16000, 1000):
+            self.detector.observe(-95, t)
+        self.assertEqual(self.detector.status_at(60000), "退出")
+
     def test_local_name_parsing(self):
         name = b"M5_BEACON_01"
         payload = bytes([2, 0x01, 0x06, len(name) + 1, 0x09]) + name

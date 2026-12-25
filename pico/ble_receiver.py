@@ -11,6 +11,7 @@ RSSI_MAX = 0
 RSSI_MIN = -100
 THRESHOLD = -92        # dBm (inclusive)
 EXIT_TIME = 15000      # ms
+ABSENCE_TIME = 30000   # ms without a strong signal, including startup
 MAX_RX_GAP = 3000      # ms; provisional maximum gap between packets
 
 
@@ -32,12 +33,25 @@ def get_name(payload):
 class PresenceDetector:
     """Track received samples; an absent packet is not a weak measurement."""
 
-    def __init__(self, ticks_diff):
+    def __init__(self, ticks_diff, started_at=0):
         self.ticks_diff = ticks_diff
         self.status = None
+        self.last_strong = started_at
+        self.expired_sample = None
         self.weak_since = None
         self.last_rx = None
         self.rssi_list = []
+
+    def status_at(self, now):
+        """Check freshness even when no scan callbacks arrive."""
+        if self.status == "退出":
+            return "退出"
+        # Latch expiry across ticks_ms wrap. Only a fresh strong packet clears it.
+        sample = self.last_strong
+        if self.expired_sample == sample or self.ticks_diff(now, sample) >= ABSENCE_TIME:
+            self.expired_sample = sample
+            return "不在"
+        return self.status
 
     def update(self, rssi, now):
         """Return (moving_average, event, status_changed)."""
@@ -46,9 +60,9 @@ class PresenceDetector:
             self.rssi_list.pop(0)
         average = sum(self.rssi_list) / len(self.rssi_list)
 
-        previous_status = self.status
+        previous_status = self.status_at(now)
         event = self.observe(rssi, now)
-        return average, event, self.status != previous_status
+        return average, event, self.status_at(now) != previous_status
 
     def observe(self, rssi, now):
         """Classify one sample without the standalone plotter's averaging."""
@@ -71,6 +85,8 @@ class PresenceDetector:
             if self.weak_since is not None:
                 event = "weak_cancelled"
             self.weak_since = None
+            self.last_strong = now
+            self.expired_sample = None
             self.status = "在室"
 
         return event
@@ -82,7 +98,7 @@ class BeaconScanner:
     def __init__(self, ble, clock):
         self.ble = ble
         self.clock = clock
-        self.detector = PresenceDetector(clock.ticks_diff)
+        self.detector = PresenceDetector(clock.ticks_diff, clock.ticks_ms())
 
     def start(self):
         self.ble.active(True)
@@ -98,7 +114,7 @@ class BeaconScanner:
             self.detector.observe(rssi, self.clock.ticks_ms())
 
     def label(self):
-        return self.detector.status or "--"
+        return self.detector.status_at(self.clock.ticks_ms()) or "--"
 
     def stop(self):
         self.ble.irq(None)
@@ -110,7 +126,7 @@ def run():
     import bluetooth
     import time
 
-    detector = PresenceDetector(time.ticks_diff)
+    detector = PresenceDetector(time.ticks_diff, time.ticks_ms())
     ble = bluetooth.BLE()
     ble.active(True)
 
@@ -121,13 +137,11 @@ def run():
         if get_name(adv_data) != TARGET_NAME:
             return
 
-        average, notice, changed = detector.update(rssi, time.ticks_ms())
+        average, notice, _ = detector.update(rssi, time.ticks_ms())
         if notice == "weak_started":
             print("【退出判定開始】電波強度低下")
         elif notice == "weak_cancelled":
             print("【退出判定解除】電波強度回復")
-        if changed:
-            print("【所在判定】先生は" + detector.status + "しています")
 
         # Keep these labels unchanged for the Thonny Plotter.
         print(
@@ -142,8 +156,13 @@ def run():
     print("BLE scanner started")
     # Continuous passive scan, 100 ms interval/window (microseconds).
     ble.gap_scan(0, 100000, 100000, False)
+    shown = None
     try:
         while True:
+            status = detector.status_at(time.ticks_ms())
+            if status != shown:
+                print("【所在判定】BLE " + status)
+                shown = status
             time.sleep_ms(100)
     except KeyboardInterrupt:
         pass
