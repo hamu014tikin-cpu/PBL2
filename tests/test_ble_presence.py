@@ -13,10 +13,10 @@ class PresenceTests(unittest.TestCase):
         self.detector.update(-92, 1000)
         for t in range(2000, 16000, 1000):
             self.detector.update(-92, t)
-        self.assertEqual(self.detector.status, "在室")
+        self.assertEqual(self.detector.status, "在室中")
         _, _, changed = self.detector.update(-92, 16000)
         self.assertTrue(changed)
-        self.assertEqual(self.detector.status, "退出")
+        self.assertEqual(self.detector.status, "不在")
 
     def test_recovery_resets_exit_timer(self):
         self.detector.update(-80, 0)
@@ -26,15 +26,15 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(notice, "weak_cancelled")
         for t in range(12000, 27000, 1000):
             self.detector.update(-95, t)
-        self.assertEqual(self.detector.status, "在室")
+        self.assertEqual(self.detector.status, "在室中")
         self.detector.update(-95, 27000)
-        self.assertEqual(self.detector.status, "退出")
+        self.assertEqual(self.detector.status, "不在")
 
     def test_missing_packets_reset_timer(self):
         self.detector.update(-80, 0)
         self.detector.update(-95, 1000)
         self.detector.update(-95, 17000)
-        self.assertEqual(self.detector.status, "在室")
+        self.assertEqual(self.detector.status, "在室中")
         self.assertEqual(self.detector.weak_since, 17000)
 
     def test_startup_weak_is_unknown_until_confirmed(self):
@@ -42,15 +42,15 @@ class PresenceTests(unittest.TestCase):
             self.detector.update(-95, t)
         self.assertIsNone(self.detector.status)
         self.detector.update(-95, 15000)
-        self.assertEqual(self.detector.status, "退出")
+        self.assertEqual(self.detector.status, "不在")
 
     def test_exit_then_immediate_return(self):
         for t in range(0, 16000, 1000):
             self.detector.update(-95, t)
-        self.assertEqual(self.detector.status, "退出")
+        self.assertEqual(self.detector.status, "不在")
         _, _, changed = self.detector.update(-91, 16000)
         self.assertTrue(changed)
-        self.assertEqual(self.detector.status, "在室")
+        self.assertEqual(self.detector.status, "在室中")
 
     def test_moving_average_uses_latest_ten(self):
         for i in range(12):
@@ -64,16 +64,16 @@ class PresenceTests(unittest.TestCase):
 
         detector = PresenceDetector(diff, 60000)
         detector.observe(-60, 60000)
-        self.assertEqual(detector.status_at(24463), "在室")
+        self.assertEqual(detector.status_at(24463), "在室中")
         self.assertEqual(detector.status_at(24464), "不在")
         self.assertEqual(detector.status_at(60000), "不在")
         detector.observe(-60, 60000)
-        self.assertEqual(detector.status_at(60000), "在室")
+        self.assertEqual(detector.status_at(60000), "在室中")
 
     def test_confirmed_exit_survives_silence(self):
         for t in range(0, 16000, 1000):
             self.detector.observe(-95, t)
-        self.assertEqual(self.detector.status_at(60000), "退出")
+        self.assertEqual(self.detector.status_at(60000), "不在")
 
     def test_local_name_parsing(self):
         name = b"M5_BEACON_01"

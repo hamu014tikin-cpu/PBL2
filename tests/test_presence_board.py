@@ -51,10 +51,17 @@ class BoardTests(unittest.TestCase):
         payload = bytes([2, 1, 6, len(name) + 1, 9]) + name
         self.irq(5, (0, b"", 3, rssi, memoryview(payload)))
 
+    def assert_divider(self):
+        for y in (20, 21):
+            for x in range(6, 290):
+                self.assertEqual(self.d.canvas.pixel(x, y), 0)
+                self.assertEqual(self.d.red.pixel(x, y), 1)
+
     def test_transition_busy_and_repeat(self):
         d = self.d
         d.show_teacher_board("研究室", "ABC", "2026-12-25T05:00:00Z")
-        self.assertEqual(d._shown_presence, "--")
+        self.assertEqual(d._shown_presence, "判定中")
+        self.assert_divider()
         d.epd.display_partial.reset_mock()
         self.receive(-50, 0, b"other")
         d.update_presence()
@@ -64,7 +71,7 @@ class BoardTests(unittest.TestCase):
         d.epd.display_partial.assert_not_called()
         d.epd.is_busy.return_value = False
         d.update_presence()
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
         self.assertEqual(d.epd.display_partial.call_args.args, (132, 136, 20, 64))
         inside = bytes(d.black_buf)
         for t in range(1000, 16000, 1000):
@@ -73,7 +80,7 @@ class BoardTests(unittest.TestCase):
         d.epd.display_partial.assert_called_once()
         self.receive(-92, 16000)
         d.update_presence()
-        self.assertEqual(d._shown_presence, "退出")
+        self.assertEqual(d._shown_presence, "不在")
         self.assertNotEqual(inside, d.black_buf)
         self.receive(-70, 16200)
         d.update_presence()
@@ -94,20 +101,24 @@ class BoardTests(unittest.TestCase):
         self.main.poll_display_message(d, "token", "", cache)
         self.main.https_json.assert_called_with("POST", "/api/device/message/ack",
                                                {"updated_at": "v1"}, token="token")
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
         for t in range(1000, 17000, 1000):
             self.receive(-95, t)
         d.update_presence()
-        self.assertEqual(d._shown_presence, "退出")
+        self.assertEqual(d._shown_presence, "不在")
         self.assertEqual(d.epd.display.call_count, 2)
-        self.assertEqual(d.red_buf, red)
+        self.assert_divider()
+        # Only the local status and the two divider rows can change.
+        self.assertEqual(d.red_buf[:20 * 37], red[:20 * 37])
+        self.assertEqual(d.red_buf[22 * 37:], red[22 * 37:])
         outside = d.black_buf[:]
         for y in range(20):
             outside[y*37+17:y*37+25] = b"\xff" * 8
-        self.assertEqual(outside, black)
+        self.assertEqual(outside[:20 * 37], black[:20 * 37])
+        self.assertEqual(outside[22 * 37:], black[22 * 37:])
         self.assertEqual(cache["black"], message["bitmap_black"])
         d.show_bitmap(cache["black"], cache["red"], force_full=True)
-        self.assertEqual(d._shown_presence, "退出")
+        self.assertEqual(d._shown_presence, "不在")
 
     def test_qr_and_other_screens_are_not_overwritten(self):
         d = self.d
@@ -124,7 +135,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(before, d.black_buf)
         menu.hide()
         d.show_teacher_board("A", "B")
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
 
     def test_rotated_partial_refresh_and_no_signal(self):
         d = self.d
@@ -138,7 +149,7 @@ class BoardTests(unittest.TestCase):
         self.receive(-95, 17000)
         d.update_presence()
         self.assertEqual(before, d.black_buf)
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
 
     def test_no_bluetooth_keeps_original_board(self):
         with patch.dict(sys.modules, {"bluetooth": None}), patch("builtins.print"):
@@ -148,20 +159,22 @@ class BoardTests(unittest.TestCase):
         original = b"\xaa" * 5624
         d.show_bitmap(original)
         d.update_presence()
-        self.assertEqual(d.black_buf, original)
+        self.assert_divider()
+        self.assertEqual(d.black_buf[:20 * 37], original[:20 * 37])
+        self.assertEqual(d.black_buf[22 * 37:], original[22 * 37:])
 
     def test_silence_at_boot_and_recovery(self):
         d = self.d
         d.show_teacher_board("教室", "ABC")
         self.now = 29999
         d.update_presence()
-        self.assertEqual(d._shown_presence, "--")
+        self.assertEqual(d._shown_presence, "判定中")
         self.now = 30000
         d.update_presence()
         self.assertEqual(d._shown_presence, "不在")
         self.receive(-50, 31000)
         d.update_presence()
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
 
     def test_lost_beacon_while_web_location_changes(self):
         d = self.d
@@ -169,7 +182,7 @@ class BoardTests(unittest.TestCase):
         d.show_teacher_board("101教室", "ABC")
         self.receive(-50, 30999, b"other")
         d.update_presence()
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
         self.now = 31000
         d.update_presence()
         self.assertEqual(d._shown_presence, "不在")
@@ -185,7 +198,7 @@ class BoardTests(unittest.TestCase):
         body = bytes(d.black_buf[20 * 37:])
         self.receive(-70, 32000)
         d.update_presence()
-        self.assertEqual(d._shown_presence, "在室")
+        self.assertEqual(d._shown_presence, "在室中")
         self.assertEqual(d.black_buf[20 * 37:], body)
 
     def test_sparse_weak_packets_do_not_keep_room_occupied(self):
@@ -195,4 +208,65 @@ class BoardTests(unittest.TestCase):
         self.now = 30000
         self.assertEqual(self.scanner.label(), "不在")
         self.receive(-91, 30100)
-        self.assertEqual(self.scanner.label(), "在室")
+        self.assertEqual(self.scanner.label(), "在室中")
+
+    def test_manual_availability_is_local_to_one_stay(self):
+        self.scanner.toggle_unavailable()
+        self.assertEqual(self.scanner.label(), "判定中")
+        self.receive(-55, 200)
+        self.assertEqual(self.scanner.label(), "在室中")
+        self.scanner.toggle_unavailable()
+        self.receive(-92, 1000)
+        self.receive(-70, 1300)
+        self.assertEqual(self.scanner.label(), "応答不可")
+        self.scanner.toggle_unavailable()
+        self.assertEqual(self.scanner.label(), "在室中")
+        self.scanner.toggle_unavailable()
+        for t in range(2000, 18000, 1000):
+            self.receive(-92, t)
+        self.assertEqual(self.scanner.label(), "不在")
+        self.scanner.toggle_unavailable()
+        self.assertEqual(self.scanner.label(), "不在")
+        self.receive(-70, 18000)
+        self.assertEqual(self.scanner.label(), "在室中")
+
+    def test_silence_clears_manual_mode_even_while_menu_open(self):
+        self.receive(-65, 0)
+        self.scanner.toggle_unavailable()
+        self.receive(-65, 30000)  # No calls to label() during this gap.
+        self.assertEqual(self.scanner.label(), "在室中")
+        self.scanner.toggle_unavailable()
+        self.now = 60000
+        self.assertEqual(self.scanner.label(), "不在")
+        self.receive(-65, 60200)
+        self.assertEqual(self.scanner.label(), "在室中")
+
+    def test_menu_and_web_updates_while_unavailable(self):
+        from pico.lib import epaper_lab
+        d = self.d
+        d.epd.estimate_partial_ms.return_value = 382
+        d.epd.estimate_polish_ms.return_value = (160, 800)
+        self.receive(-45, 0)
+        with patch.object(epaper_lab, "SPEED_PRESETS", {}):
+            nav, _ = epaper_lab.create_product_ui(
+                d, cfg={}, callbacks={"on_toggle_unavailable": self.scanner.toggle_unavailable}
+            )
+        nav.open()
+        nav.handle_keys(["DOWN", "CENTER"], async_update=False)
+        self.assertEqual(self.scanner.label(), "応答不可")
+        nav.close()
+        d.show_teacher_board("教員室", "ABC")
+        self.assertEqual(d._shown_presence, "応答不可")
+        self.assert_divider()
+        black = b"\xff" * (22 * 37) + b"\x55" * (130 * 37)
+        red = b"\xff" * (22 * 37) + b"\xaa" * (130 * 37)
+        d.show_bitmap(black, red)
+        self.assertEqual(d._shown_presence, "応答不可")
+        before = bytes(d.black_buf)
+        self.scanner.toggle_unavailable()
+        d.update_presence()
+        self.assertEqual(d._shown_presence, "在室中")
+        self.assertNotEqual(d.black_buf, before)
+        self.assertEqual(d.black_buf[20 * 37:], before[20 * 37:])
+        self.assertEqual(d.red_buf, red)
+        self.assert_divider()

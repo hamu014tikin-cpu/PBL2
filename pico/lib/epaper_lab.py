@@ -1982,6 +1982,11 @@ def create_product_ui(display, inputs=None, cfg=None, callbacks=None, settings_p
         ],
     )
 
+    if cb.get("on_toggle_unavailable"):
+        root_menu.items.insert(1, ActionItem(
+            "応答不可（在室中のみ）", tag="[ON/OFF]", on_select=cb["on_toggle_unavailable"]
+        ))
+
     timing_menus.extend([display_menu, expert_menu])
     nav = MenuNavigator(display, root_menu, on_exit=cb.get("on_home"))
     nav_ref[0] = nav

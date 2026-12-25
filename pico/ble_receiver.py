@@ -37,21 +37,26 @@ class PresenceDetector:
         self.ticks_diff = ticks_diff
         self.status = None
         self.last_strong = started_at
-        self.expired_sample = None
+        self.unavailable = False
         self.weak_since = None
         self.last_rx = None
         self.rssi_list = []
 
+    def _leave(self):
+        self.status = "不在"
+        self.weak_since = None
+        self.unavailable = False
+
     def status_at(self, now):
-        """Check freshness even when no scan callbacks arrive."""
-        if self.status == "退出":
-            return "退出"
-        # Latch expiry across ticks_ms wrap. Only a fresh strong packet clears it.
-        sample = self.last_strong
-        if self.expired_sample == sample or self.ticks_diff(now, sample) >= ABSENCE_TIME:
-            self.expired_sample = sample
-            return "不在"
+        """Presence in the staff room only, independent of the Web location."""
+        if self.status != "不在" and self.ticks_diff(now, self.last_strong) >= ABSENCE_TIME:
+            self._leave()
         return self.status
+
+    def toggle_unavailable(self, now):
+        """The teacher can pause visits for this stay only."""
+        if self.status_at(now) == "在室中":
+            self.unavailable = not self.unavailable
 
     def update(self, rssi, now):
         """Return (moving_average, event, status_changed)."""
@@ -66,6 +71,9 @@ class PresenceDetector:
 
     def observe(self, rssi, now):
         """Classify one sample without the standalone plotter's averaging."""
+        # A return after a long gap must clear manual mode even if no screen
+        # updates ran during the gap (e.g. menu, sleep or full refresh).
+        self.status_at(now)
         if self.last_rx is not None:
             if self.ticks_diff(now, self.last_rx) > MAX_RX_GAP:
                 self.weak_since = None
@@ -74,20 +82,18 @@ class PresenceDetector:
         event = None
 
         if rssi <= THRESHOLD:
-            if self.status != "退出":
+            if self.status != "不在":
                 if self.weak_since is None:
                     self.weak_since = now
                     event = "weak_started"
                 if self.ticks_diff(now, self.weak_since) >= EXIT_TIME:
-                    self.status = "退出"
-                    self.weak_since = None
+                    self._leave()
         else:
             if self.weak_since is not None:
                 event = "weak_cancelled"
             self.weak_since = None
             self.last_strong = now
-            self.expired_sample = None
-            self.status = "在室"
+            self.status = "在室中"
 
         return event
 
@@ -114,7 +120,13 @@ class BeaconScanner:
             self.detector.observe(rssi, self.clock.ticks_ms())
 
     def label(self):
-        return self.detector.status_at(self.clock.ticks_ms()) or "--"
+        status = self.detector.status_at(self.clock.ticks_ms())
+        if status == "在室中" and self.detector.unavailable:
+            return "応答不可"
+        return status or "判定中"
+
+    def toggle_unavailable(self):
+        self.detector.toggle_unavailable(self.clock.ticks_ms())
 
     def stop(self):
         self.ble.irq(None)
@@ -161,7 +173,7 @@ def run():
         while True:
             status = detector.status_at(time.ticks_ms())
             if status != shown:
-                print("【所在判定】BLE " + status)
+                print("【教員室】" + status)
                 shown = status
             time.sleep_ms(100)
     except KeyboardInterrupt:

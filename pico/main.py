@@ -420,6 +420,12 @@ def main():
             state["screen"] = "overlay"
             display.show_text("再ペアリング失敗", [str(exc)[:34]], footer="◀/決定: 戻る")
 
+    def toggle_unavailable():
+        if scanner:
+            scanner.toggle_unavailable()
+        nav.close()
+        show_home(clean=False)
+
     def apply_quick_status(loc, border_mode):
         # Update location only; message body is authored exclusively from Web!
         state["last_msg"]["black"] = None
@@ -440,6 +446,7 @@ def main():
             "on_home": lambda: show_home(clean=False),
             "on_sync": fetch_message,
             "on_quick_status": apply_quick_status,
+            "on_toggle_unavailable": toggle_unavailable,
             "on_status": show_status,
             "on_repair_qr": repair_qr,
             "get_system_info": get_system_info,

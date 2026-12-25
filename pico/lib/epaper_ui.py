@@ -83,14 +83,16 @@ THEME_DARK = "dark"
 
 # Free header space between the title and time in both board layouts.
 PRESENCE_RECT = (136, 0, 64, 20)
-# Missing 12px glyphs for the BLE header. Each row is MSB first.
-_PRESENCE_GLYPHS = {
-    "不": (0x000, 0xFFE, 0x040, 0x080, 0x140, 0x248,
-           0x444, 0x842, 0x040, 0x040, 0x040, 0x040),
-    "退": (0x8FC, 0x484, 0x0FC, 0x084, 0xEFC, 0x2A4,
-           0x298, 0x290, 0x2CA, 0x404, 0xBFE, 0x000),
-    "出": (0x040, 0x444, 0x444, 0x444, 0x7FC, 0x040,
-           0x040, 0x842, 0x842, 0x842, 0xFFE, 0x842),
+# Additional 12px characters used by the board and menu (MSB first).
+_EXTRA_GLYPHS = {
+    "不": (0x000, 0x7FE, 0x020, 0x040, 0x0C0, 0x150,
+           0x248, 0x444, 0x842, 0x040, 0x040, 0x000),
+    "判": (0x102, 0x54A, 0x54A, 0x10A, 0x7EA, 0x10A,
+           0x10A, 0xFEA, 0x102, 0x102, 0x106, 0x000),
+    "答": (0x210, 0x3DE, 0x528, 0x840, 0x1B0, 0x60C,
+           0x9F2, 0x000, 0x3F8, 0x208, 0x3F8, 0x000),
+    "可": (0x000, 0xFFE, 0x004, 0x3E4, 0x224, 0x224,
+           0x224, 0x3E4, 0x204, 0x004, 0x01C, 0x000),
 }
 
 DEFAULT_BUTTON_PINS = {
@@ -468,10 +470,14 @@ def draw_text(fb, text, x, y, color=COLOR_BLACK, scale=1):
         else:
             flush_ascii()
             off = get_off(ch)
-            if off >= 0:
+            extra = _EXTRA_GLYPHS.get(ch) if off < 0 else None
+            if off >= 0 or extra is not None:
                 for row in range(fh):
-                    bits = (data[off] << 8) | data[off + 1]
-                    off += 2
+                    if extra is not None:
+                        bits = extra[row] << 4
+                    else:
+                        bits = (data[off] << 8) | data[off + 1]
+                        off += 2
                     if bits:
                         ry = y + row * sc
                         for col in range(fw):
@@ -958,35 +964,29 @@ class Display:
             self.fast_clear()
         self.flush(force_full=force_full)
 
-    def _draw_presence(self):
+    def _draw_board_header(self):
+        # Apply the same rule to cached Web images and locally drawn boards.
         self._board_visible = True
-        if self.presence_label is None:
-            return
-        label = self.presence_label()
-        self._shown_presence = label
+        self.canvas.fill_rect(6, 20, self.width - 12, 2, COLOR_BLACK)
+        self.red.fill_rect(6, 20, self.width - 12, 2, COLOR_WHITE)
+        if self.presence_label is not None:
+            self._draw_presence(self.presence_label())
+
+    def _draw_presence(self, label):
         x, y, w, h = PRESENCE_RECT
         self.canvas.fill_rect(x, y, w, h, COLOR_WHITE)
         self.red.fill_rect(x, y, w, h, COLOR_WHITE)
-        draw_text(self.canvas, "BLE", x + 4, 4)
-        cx = x + 36
-        for ch in label:
-            glyph = _PRESENCE_GLYPHS.get(ch)
-            if glyph is None:
-                draw_text(self.canvas, ch, cx, 4)
-            else:
-                for row, bits in enumerate(glyph):
-                    for col in range(12):
-                        if bits & (0x800 >> col):
-                            self.canvas.pixel(cx + col, 4 + row, COLOR_BLACK)
-            cx += 8 if ord(ch) < 128 else 12
+        draw_text(self.canvas, label, x + (w - text_width(label)) // 2, y + 4)
+        self._shown_presence = label
 
     def update_presence(self):
         """Refresh changed labels only on the board, never on menus or QR."""
         if not self._board_visible or self.presence_label is None:
             return
-        if self.presence_label() == self._shown_presence or self.is_busy():
+        label = self.presence_label()
+        if label == self._shown_presence or self.is_busy():
             return
-        self._draw_presence()
+        self._draw_presence(label)
         self.flush(rect=PRESENCE_RECT)
 
     def show_teacher_board(
@@ -1007,7 +1007,6 @@ class Display:
         if updated_at and len(str(updated_at)) >= 16 and "T" in str(updated_at):
             right_tag = str(updated_at)[11:16]
             draw_text(fb, right_tag, self.width - 8 - text_width(right_tag), 4, COLOR_BLACK)
-        fb.hline(6, 20, self.width - 12, COLOR_BLACK)
 
         # Location section (現在地 — 2x large 24px font!)
         loc_str = str(location or "").strip() or "場所未設定"
@@ -1030,7 +1029,7 @@ class Display:
             fb.hline(6, 132, self.width - 12, COLOR_BLACK)
             draw_text(fb, clip_text(footer, self.width - 16), 8, 137, COLOR_BLACK)
 
-        self._draw_presence()
+        self._draw_board_header()
         if clean and self.mode == MODE_FAST and not force_full:
             self.fast_clear()
         self.flush(force_full=force_full)
@@ -1089,7 +1088,7 @@ class Display:
         else:
             self.red_buf[:] = red_bytes
 
-        self._draw_presence()
+        self._draw_board_header()
         if clean and self.mode == MODE_FAST and not force_full and (red_bytes is None or not _buffer_has_ink(red_bytes)):
             self.fast_clear()
         self.flush(force_full=force_full)
