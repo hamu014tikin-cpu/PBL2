@@ -40,4 +40,6 @@ The runner intercepts the real e-Paper driver's `machine.Pin` and `machine.SPI` 
 
 The panel refresh animation visualizes waveform phases and the old-to-new transition. Its colors, flicker, and timing are a controller-informed approximation: the attached panel's OTP configuration, pigment response, and temperature curve require real hardware measurement for exact reproduction. WASM or Swift would change the execution/rendering platform but would not provide those missing physical measurements, so this project stays in the browser.
 
+When opening a menu after a red message, the simulator models the driver's `fast_white_wipe` as three full white/black cycles and a final white frame. It clears the simulated red ink at the end of this sequence. Ordinary partial refreshes preserve red ink. Check residual ghosting on the physical panel.
+
 The virtual network returns local sample pairing, status, and message data. It never connects to a Worker or external host. The sandbox supplies common MicroPython modules but does not reproduce the Pico's hardware peripherals or every MicroPython behavior. `Stop` ends the current Python process.

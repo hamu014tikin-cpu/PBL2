@@ -83,6 +83,7 @@ class SSD1680:
         self.partial_enabled = False
         self.busy_until = 0.0
         self.pending_visible = None
+        self._wipe_steps = 0
 
     def _window(self):
         x0 = max(0, min(BYTES_PER_ROW - 1, self.window_x0))
@@ -187,6 +188,20 @@ class SSD1680:
         new_black = bytearray(self.ram_black)
         # In Display Mode 2, RAM 0x26 holds the previous B/W baseline rather than red pigment.
         new_red = bytearray(self.visible_red) if fast else bytearray(self.ram_red)
+        # Approximate the driver's fast_white_wipe when leaving a red board.
+        # Three full white/black blinks followed by a deep white settle clear
+        # red ink. Ordinary partial updates and interrupted wipes preserve it.
+        target = 0x00 if self._wipe_steps % 2 else 0xFF
+        if (fast and region == [0, 0, WIDTH, HEIGHT]
+                and self.dirty_planes == {"black", "red"}
+                and self.ram_black.count(target) == FRAME_BYTES
+                and self.ram_red.count(0xFF - target) == FRAME_BYTES):
+            self._wipe_steps += 1
+            if self._wipe_steps == 7:
+                new_red = bytearray(FRAME_BYTES)
+                self._wipe_steps = 0
+        else:
+            self._wipe_steps = 0
         old_black, old_red = self.visible_black, self.visible_red
         self.pending_visible = (new_black, new_red)
         self.busy_until = time.monotonic() + duration
